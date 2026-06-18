@@ -1,0 +1,334 @@
+
+<!DOCTYPE html>
+<html lang="en"><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+     
+    <title>Memory Latency JS v2</title>
+  
+<style>
+body {
+    max-width: 960px;
+    margin: auto;
+    padding: 1rem;
+    color: #222;
+}
+  
+body * {
+    box-sizing: border-box;
+}
+  
+main {
+    margin: auto;
+    display: flex;
+    flex-direction: column;
+    flex-grow: 0;
+    justify-content: left;
+}
+  
+main > * {
+    margin-bottom: 1em;
+    flex: 0;
+}
+  
+p {
+    margin-top: 0;
+    margin-bottom: 0.25em;
+}
+  
+details {
+    display: flex;
+    flex-direction: column;
+    border: #ddd solid 1px;
+    border-radius: .5em;
+    padding: .25em .75em;
+}
+  
+details > * {
+    margin: .5em 0;
+}
+  
+details[open] > summary {
+    padding-bottom: .5em;
+    border-bottom: #ddd solid 1px;
+}
+  
+details label {
+    font-size: .9rem
+}
+  
+details input[type="text"] {
+    max-width: 100px;
+    border: #aaa solid 1px;
+    border-radius: .25em;
+}
+  
+#runTheThing {
+    margin-right: auto;
+    font-size: 16px;
+}
+  
+#status-and-results {
+    display: flex;
+    flex-direction: column;
+    border-top: #bbb 1px solid;
+    padding-top: 1.5em;
+}
+  
+#results {
+    display: flex;
+}
+  
+#results > * {
+    width: 100%;
+}
+  
+#statusMessage {
+    margin-right: auto;
+    margin-bottom: 2em;
+}
+  
+#graph {
+    margin-left: 1em;
+    position: relative;
+    border: 1px solid #bbb;
+    box-shadow: 0 4px 8px rgba(0, 0, 0, .16);
+    background-color: white;
+    padding: 0;
+}
+  
+#statusMessage, #rawresult {
+    display: flex;
+    font-family: monospace;
+    background-color: #eeeeee;
+    border-radius: .75em;
+    border: #bbb solid 1px;
+    box-shadow: 0 4px 8px rgba(0, 0, 0, .16);
+    padding: 0.75em;
+}
+  
+@media (max-width: 640px) {
+    #results {
+        flex-direction: column-reverse;
+    }
+  
+    #results > * {
+        margin: .5em 0;
+    }
+}
+  
+</style>
+  
+    <script id="worker" type="text/javascript">
+        onmessage = function (e) {
+            var lat = latencyTest(e.data[0], 100000000)
+            if (e.data.length > 1) postMessage([lat, e.data[0]]);
+            else postMessage([lat]);
+        }
+  
+        function latencyTest(sizeKb, iterations) {
+var listSize = (sizeKb * 256) | 0;
+  
+if (sizeKb > 256) iterations /= 2;
+if (sizeKb > 4096) iterations /= 2;
+if (sizeKb > 65536) iterations /= 2;
+  
+var uintTestArr = new Uint32Array(listSize);
+listSize = listSize | 0
+for (var i = 0 | 0; i < listSize; i++) {
+    uintTestArr[i] = i;
+}
+  
+var iter = listSize | 0;
+while (iter > 1) {
+    iter = (iter - 1) | 0;
+    var j = Math.floor(Math.random() * iter) | 0;
+    var tmp = uintTestArr[iter] | 0;
+    uintTestArr[iter] = uintTestArr[j] | 0;
+    uintTestArr[j] = tmp | 0;
+}
+  
+if (iterations < listSize) iterations = listSize;
+iterations = iterations | 0;
+  
+            var start = performance.now();
+            var current = uintTestArr[0];
+            for (var i = 0 | 0; i < iterations; i++) {
+                current = uintTestArr[current];
+            }
+            var end = performance.now();
+            var elapsedTimeMs = end - start;
+            var latency = 1000000.0 * elapsedTimeMs / iterations;
+  
+            return [latency, current];
+        }
+    </script>
+    <script type="text/javascript">
+        var blob = new Blob([document.querySelector('#worker').textContent], {type: "text/javascript"});
+        var w = new Worker(window.URL.createObjectURL(blob));
+        var testSizeArray = [4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512, 768,
+            1024, 1536, 2048, 3072, 4096, 6144, 8192, 10240, 12288, 16384, 24576, 32768, 49152, 65536,
+            98304, 131072, 196608, 262144, 393216, 524288, 786432, 1048576];
+        var latencyArray = [];
+  
+        var graphWidth = 400, graphHeight = 450;
+        var testRunning = false, testIdx = 0;
+        var maxTestSize = 0;
+        var warmupPasses = 16, warmupPassesLeft = 16;
+  
+        function init() {
+            var userAgentStr = navigator.userAgent;
+            var statusMessage = "Browser user agent: " + userAgentStr;
+            if (userAgentStr.indexOf("Chrome") !== -1) {
+                statusMessage += "<br />Setting max test size to 1GB to avoid crashes with Chrome-based browsers";
+                document.getElementById('maxTestSize').value = 1048576;
+            }
+  
+            document.getElementById('statusMessage').innerHTML = statusMessage;
+        }
+  
+        function startTest() {
+            var graphElement = document.getElementById('graph');
+            maxTestSize = parseInt(document.getElementById('maxTestSize').value);
+            graphElement.style.minWidth = graphWidth + "px";
+            graphElement.style.height = graphHeight + "px";
+            graphElement.style.display = "";
+            testRunning = true;
+            testIdx = 0;
+            warmupPassesLeft = warmupPasses;
+            kickThing();
+            document.getElementById('statusMessage').innerHTML = "it start";
+        }
+  
+        function kickThing() {
+            var size = testSizeArray[testIdx];
+            w.postMessage([size]);
+        }
+  
+        function singleTest() {
+            var requestedSize = parseInt(document.getElementById('customTestSize').value);
+            document.getElementById('statusMessage').innerHTML = "testing " + requestedSize + "K";
+            w.postMessage([requestedSize, true]);
+        }
+  
+        w.onmessage = function (e) {
+            // data comes back as [[latency, sum], size if custom]
+            var lat = e.data[0][0], testedSize = testSizeArray[testIdx];
+            if (e.data.length === 1) latencyArray[testIdx] = lat;
+            else {
+                var match = false;
+                for (i = 0; i < testSizeArray.length; i++) {
+                    if (testSizeArray[i] === e.data[1]) {
+                        match = true;
+                        latencyArray[i] = lat;
+                        testedSize = testSizeArray[i];
+                    }
+                }
+  
+                if (!match) {
+                    testedSize = e.data[1];
+                    testSizeArray.push(testedSize);
+                    latencyArray.push(lat);
+                }
+            }
+  
+            drawLatencyGraph();
+            // don't write out result for warmup passes
+            if (!(e.data.length === 1) || warmupPassesLeft === 0) {
+                document.getElementById("rawresult").innerHTML += testedSize + "," + lat.toFixed(2) + "<br>"
+            }
+  
+            if (warmupPassesLeft === 0) {
+                testIdx++;
+                if (testIdx >= testSizeArray.length) {
+                    testRunning = false;
+                    document.getElementById('statusMessage').innerHTML = "thing done";
+                } else if (maxTestSize > 0 && testSizeArray[testIdx] > maxTestSize) {
+                    testRunning = false;
+                    document.getElementById('statusMessage').innerHTML = "stopping here so browser doesn't feel sad";
+                }
+  
+                if (testRunning === true) {
+                    document.getElementById('statusMessage').innerHTML = "Testing size " + testSizeArray[testIdx] + " KB";
+                    w.postMessage([testSizeArray[testIdx]]);
+                }
+            } else {
+                warmupPassesLeft--;
+                document.getElementById('statusMessage').innerHTML = "Warming up on size " + testSizeArray[testIdx] + " KB";
+                w.postMessage([testSizeArray[testIdx]]);
+            }
+        }
+  
+        function drawLatencyGraph() {
+            var graphElement = document.getElementById('graph');
+            graphElement.innerHTML = "";
+            var maxLatency = 0, maxGraphLatency = 0;
+            for (var i = 0; i < latencyArray.length; i++)
+                if (latencyArray[i] >= maxLatency) maxLatency = latencyArray[i];
+  
+            for (var i = 0; i < testSizeArray.length; i++)
+                if (testSizeArray[i] >= maxGraphLatency) maxGraphLatency = testSizeArray[i];
+  
+            var barWidth = 10;
+            for (var i = 0; i < latencyArray.length; i++) {
+                if (latencyArray[i] === undefined) continue;
+                var y = 0.5;
+                var barHeight = Math.floor((graphHeight - 30) * (Math.log10(y + latencyArray[i]) / Math.log10(y + maxLatency)));
+                var barLeft = Math.floor((Math.log2(testSizeArray[i]) / Math.log2(maxGraphLatency)) * (graphWidth - barWidth));
+                var bar = document.createElement("div");
+                bar.style.position = "absolute";
+                bar.style.backgroundColor = "rgb(77, 106, 255)";
+                if (latencyArray[i] > 50) bar.style.backgroundColor = "rgb(255, 213, 0)";
+                if (latencyArray[i] > 100) bar.style.backgroundColor = "rgb(230, 0, 38)";
+                bar.style.width = "10px";
+                bar.style.bottom = 0;
+                bar.style.height = barHeight + "px";
+                bar.style.left = barLeft + "px";
+                bar.style.zIndex = 1;
+                bar.style.marginBottom = "0";
+                bar.style.paddingBottom = "0";
+                graphElement.appendChild(bar);
+  
+                var barLabel = document.createElement("div");
+                barLabel.style.position = "absolute";
+                barLabel.style.left = barLeft + "px";
+                barLabel.style.bottom = (barHeight + 10) + "px";
+                barLabel.style.fontSize = "7px";
+                barLabel.style.zIndex = 2;
+                barLabel.paddingBottom = "0";
+                barLabel.marginBottom = "0";
+                barLabel.innerHTML = (testSizeArray[i] > 1024 ? (testSizeArray[i] / 1024 + "M") : (testSizeArray[i] + "K")) + "\n" + latencyArray[i].toFixed(1);
+                graphElement.appendChild(barLabel);
+            }
+        }
+    </script>
+</head>
+  
+<body onload="init();">
+<main>
+    <div>
+        <p>Memory Latency JS version 2</p>
+        <p>version 1: <a href="https://jsmemtest.chipsandcheese.com">jsmemtest.chipsandcheese.com</a></p>
+        <p>See source for details.</p>
+    </div>
+    <details>
+        <summary>Debug Options</summary>
+        <label for="customTestSize">
+            Test a specific size:
+            <input type="text" id="customTestSize">
+            <input type="button" value="Test Custom Size" onclick="singleTest()">
+        </label>
+  
+        <label for="maxTestSize">Maximum size:
+            <input type="text" id="maxTestSize" value="0"> KB
+        </label>
+    </details>
+    <input type="button" id="runTheThing" value="Run Test" onclick="startTest()">
+    <div id="status-and-results">
+        <div id="statusMessage">Browser user agent</div>
+        <div id="results">
+            <div id="rawresult"></div>
+            <div id="graph" style="display: none"></div>
+        </div>
+    </div>
+</main>
+  
+</body></html>
